@@ -56,6 +56,10 @@ func (c *{{ .Name | title }}Client) Terminate(ctx context.Context, id string, re
 	if err != nil {
 		return "", err
 	}
+	// Waldur answers {"order_uuid": "..."}; "uuid" is read as a fallback.
+	if uuid, ok := res["order_uuid"].(string); ok && uuid != "" {
+		return uuid, nil
+	}
 	if uuid, ok := res["uuid"].(string); ok {
 		return uuid, nil
 	}
@@ -179,6 +183,10 @@ func (c *{{ .Name | title }}Client) Terminate(ctx context.Context, id string, re
 	err := c.Client.ExecuteAction(ctx, "{{ .APIPaths.Terminate }}", id, req, &res)
 	if err != nil {
 		return "", err
+	}
+	// Waldur answers {"order_uuid": "..."}; "uuid" is read as a fallback.
+	if uuid, ok := res["order_uuid"].(string); ok && uuid != "" {
+		return uuid, nil
 	}
 	if uuid, ok := res["uuid"].(string); ok {
 		return uuid, nil

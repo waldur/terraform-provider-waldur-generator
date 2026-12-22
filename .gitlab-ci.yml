@@ -1,5 +1,6 @@
 include:
   - project: "waldur/waldur-pipelines"
+    ref: "fix/mr-pipelines-develop-schema"
     file: "/templates/utils/release-utils.yml"
 
 variables:

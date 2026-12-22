@@ -20,6 +20,10 @@ Fetch OpenAPI schema:
   extends: .fetch-openapi-schema
   variables:
     OPENAPI_SCHEMA_DEST: "waldur_api.yaml"
+    # The config tracks waldur-mastermind develop's API, so merge requests are
+    # tested against develop's schema too, not the last published release's
+    # (waldur/waldur-pipelines!167).
+    OPENAPI_SCHEMA_FROM_DEVELOP: "true"
 
 # Run verification checks (compiles generator, generates provider, builds provider, runs tests)
 test:

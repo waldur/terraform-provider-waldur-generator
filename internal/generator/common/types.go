@@ -50,6 +50,8 @@ type FieldInfo struct {
 	JsonTag       string // Custom JSON tag (optional)
 	HasDefault    bool   // Whether field has a default value in OpenAPI schema
 	UnknownIfNull bool   // Whether to use UnknownIfNull plan modifier
+	TrimmedByAPI  bool   // The API strips surrounding whitespace; see config.FieldConfig
+	StoredFrom    string // Read-only copy of this API field as the API stored it (stored_<name>)
 
 	// LenientStringMap marks a map that Terraform presents as map(string) even
 	// though the API does not constrain its value type. The Terraform schema and

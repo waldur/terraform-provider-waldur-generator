@@ -105,6 +105,18 @@ set_fields:
     unknown_if_null: true # Forces (Unknown) if API returns null, preventing drift
 ```
 
+When the API stores a top-level string with its surrounding whitespace removed
+(a DRF `CharField` trims by default), mark it `trimmed_by_api`. The attribute
+then keeps the configured value when it differs from the stored one only by that
+whitespace, instead of failing apply with "Provider produced inconsistent result",
+and a read-only `stored_<name>` attribute holds what the API stored:
+
+```yaml
+set_fields:
+  user_data:
+    trimmed_by_api: true
+```
+
 To keep a globally excluded field on one resource, list it under `included_fields`:
 
 ```yaml

@@ -57,3 +57,32 @@ func DisplayName(s string) string {
 	}
 	return ToTitle(name)
 }
+
+// StoredFields returns, for every top-level string the API stores with surrounding
+// whitespace removed (TrimmedByAPI), a read-only stored_<name> attribute holding
+// the value as the API stored it. The trimmed attribute itself keeps the value the
+// user configured, so a trailing newline does not read as a change after apply.
+func StoredFields(fields []FieldInfo) []FieldInfo {
+	var stored []FieldInfo
+	for _, f := range fields {
+		if !f.TrimmedByAPI || f.Type != OpenAPITypeString {
+			continue
+		}
+		s := f
+		s.Name = "stored_" + f.Name
+		s.StoredFrom = f.Name
+		s.TrimmedByAPI = false
+		s.ReadOnly = true
+		s.Required = false
+		s.ForceNew = false
+		s.ServerComputed = true
+		s.UseStateForUnknown = true
+		s.UnknownIfNull = false
+		s.JsonTag = ""
+		s.Enum = nil
+		s.Pattern = ""
+		s.Description = SanitizeString(Humanize(f.Name) + " as Waldur stored it. Waldur removes leading and trailing whitespace, so this can differ from " + f.Name + " by that whitespace.")
+		stored = append(stored, s)
+	}
+	return stored
+}

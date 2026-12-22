@@ -144,6 +144,9 @@ resources:
     base_operation_id: "openstack_instances"
     plugin: order
     offering_type: OpenStack.Instance
+    set_fields:
+      user_data:
+        trimmed_by_api: true  # Waldur strips surrounding whitespace (DRF CharField)
     termination_attributes:
       - name: delete_volumes
         type: boolean

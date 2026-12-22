@@ -3,6 +3,8 @@ package common
 import (
 	"encoding/json"
 	"testing"
+
+	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
 // JSONStringMap backs API maps whose values are not guaranteed to be strings,
@@ -110,5 +112,34 @@ func TestJSONStringMapRejectsNonObject(t *testing.T) {
 	var h jsonStringMapHolder
 	if err := json.Unmarshal([]byte(`{"options": ["a"]}`), &h); err == nil {
 		t.Fatal("expected an error when the map is not a JSON object")
+	}
+}
+
+// Waldur trims what it stores, so a configured value ending in a newline comes
+// back without it. The configured value must survive the round trip, or apply
+// fails with "inconsistent result after apply"; anything else is real drift.
+func TestKeepUntrimmed(t *testing.T) {
+	str := func(s string) *string { return &s }
+	tests := []struct {
+		name  string
+		prior types.String
+		api   *string
+		want  types.String
+	}{
+		{"trailing newline kept", types.StringValue("a: 1\n"), str("a: 1"), types.StringValue("a: 1\n")},
+		{"surrounding whitespace kept", types.StringValue("  a\n\n"), str("a"), types.StringValue("  a\n\n")},
+		{"equal value kept", types.StringValue("a"), str("a"), types.StringValue("a")},
+		{"whitespace-only value kept", types.StringValue("\n"), nil, types.StringValue("\n")},
+		{"real difference shows the API value", types.StringValue("a\n"), str("b"), types.StringValue("b")},
+		{"no prior value (import) takes the API value", types.StringNull(), str("a"), types.StringValue("a")},
+		{"unknown prior takes the API value", types.StringUnknown(), str("a"), types.StringValue("a")},
+		{"absent on both sides stays null", types.StringNull(), nil, types.StringNull()},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := KeepUntrimmed(tt.prior, tt.api); !got.Equal(tt.want) {
+				t.Errorf("KeepUntrimmed(%v, %v) = %v, want %v", tt.prior, tt.api, got, tt.want)
+			}
+		})
 	}
 }

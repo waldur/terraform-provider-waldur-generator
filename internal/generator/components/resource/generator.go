@@ -258,6 +258,11 @@ func PrepareData(cfg *config.Config, parser *openapi.Parser, resource *config.Re
 		}
 	}
 
+	// A string the API trims gets a read-only stored_<name> beside it.
+	storedFields := common.StoredFields(responseFields)
+	modelFields = append(modelFields, storedFields...)
+	responseFields = append(responseFields, storedFields...)
+
 	// Define a generic sorter
 	sortByName := func(a, b common.FieldInfo) int {
 		return strings.Compare(a.Name, b.Name)

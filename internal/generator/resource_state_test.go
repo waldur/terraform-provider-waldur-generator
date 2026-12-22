@@ -356,3 +356,34 @@ func TestOrderDelete_ResolvesPendingOrderBeforeTerminating(t *testing.T) {
 		t.Errorf("marketplace resource UUID is not taken from the order:\n%s", body[lookup:terminate])
 	}
 }
+
+// A string Waldur trims keeps the configured value, its stored_<name> copy gets
+// what Waldur stored, and the copy is not decoded from a JSON key of its own.
+func TestTrimmedByAPI_Mapping(t *testing.T) {
+	userData := common.FieldInfo{Name: "user_data", Type: "string", GoType: "types.String", TrimmedByAPI: true}
+	common.CalculateSDKType(&userData)
+	fields := append([]common.FieldInfo{userData}, common.StoredFields([]common.FieldInfo{userData})...)
+	data := &common.ResourceData{Name: "openstack_instance", ResponseFields: fields}
+
+	mapper := renderDefine(t, "mapResponseToModel", standardFiles("plugins/order/resource.tmpl"), data)
+	for _, want := range []string{
+		"model.UserData = common.KeepUntrimmed(model.UserData, apiResp.UserData)",
+		"model.StoredUserData = common.StringPointerValue(apiResp.UserData)",
+	} {
+		if !strings.Contains(mapper, want) {
+			t.Errorf("mapper lacks %q:\n%s", want, mapper)
+		}
+	}
+
+	tmpl, err := template.New("sdk").Funcs(GetFuncMap()).ParseFS(templates, "templates/shared/*.tmpl")
+	if err != nil {
+		t.Fatalf("parsing templates: %v", err)
+	}
+	var buf bytes.Buffer
+	if err := tmpl.ExecuteTemplate(&buf, "sdkResponseStructFields", map[string]interface{}{"Fields": fields, "Prefix": "OpenstackInstance", "Package": "instance"}); err != nil {
+		t.Fatalf("rendering response struct: %v", err)
+	}
+	if !strings.Contains(buf.String(), `json:"user_data`) || strings.Contains(buf.String(), "stored_user_data") {
+		t.Errorf("response struct must decode user_data and nothing for stored_user_data:\n%s", buf.String())
+	}
+}

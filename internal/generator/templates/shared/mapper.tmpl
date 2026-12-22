@@ -5,6 +5,10 @@
 	val{{ .Name | title }}, diags{{ .Name | title }} := timetypes.NewRFC3339PointerValue(apiResp.{{ .Name | title }})
 	diags.Append(diags{{ .Name | title }}...)
 	model.{{ .Name | title }} = val{{ .Name | title }}
+	{{- else if .StoredFrom }}
+	model.{{ .Name | title }} = {{ .TypeMeta.FromAPIFunc }}(apiResp.{{ .StoredFrom | title }})
+	{{- else if .TrimmedByAPI }}
+	model.{{ .Name | title }} = common.KeepUntrimmed(model.{{ .Name | title }}, apiResp.{{ .Name | title }})
 	{{- else }}
 	model.{{ .Name | title }} = {{ .TypeMeta.FromAPIFunc }}(apiResp.{{ .Name | title }})
 	{{- end }}

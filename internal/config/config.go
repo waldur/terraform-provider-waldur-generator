@@ -59,6 +59,11 @@ type FieldConfig struct {
 	ForceNew      bool `yaml:"force_new"`
 	Set           bool `yaml:"set"` // True if field should be a Set instead of List
 	UnknownIfNull bool `yaml:"unknown_if_null"`
+	// TrimmedByAPI marks a string the API stores with surrounding whitespace
+	// removed. The attribute keeps the configured value when it differs from the
+	// stored one only by that whitespace, and a read-only stored_<name> attribute
+	// carries what the API stored.
+	TrimmedByAPI bool `yaml:"trimmed_by_api"`
 }
 
 // LinkResourceConfig defines configuration for a linked resource

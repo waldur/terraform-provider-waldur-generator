@@ -101,3 +101,29 @@ func TestDisplayName(t *testing.T) {
 		}
 	}
 }
+
+func TestStoredFields(t *testing.T) {
+	fields := []FieldInfo{
+		{Name: "name", Type: OpenAPITypeString},
+		{Name: "user_data", Type: OpenAPITypeString, TrimmedByAPI: true, ForceNew: true, Required: true},
+		{Name: "secret", Type: OpenAPITypeString, TrimmedByAPI: true, Sensitive: true},
+		{Name: "count", Type: "integer", TrimmedByAPI: true},
+	}
+	stored := StoredFields(fields)
+	if len(stored) != 2 {
+		t.Fatalf("got %d stored fields, want 2: %+v", len(stored), stored)
+	}
+	s := stored[0]
+	if s.Name != "stored_user_data" || s.StoredFrom != "user_data" {
+		t.Errorf("got %s from %q, want stored_user_data from user_data", s.Name, s.StoredFrom)
+	}
+	if !s.ReadOnly || s.Required || s.ForceNew || s.TrimmedByAPI {
+		t.Errorf("stored field must be read-only and plain: %+v", s)
+	}
+	if s.Sensitive || !stored[1].Sensitive {
+		t.Error("a stored field must be exactly as sensitive as its source")
+	}
+	if !fields[1].TrimmedByAPI || fields[1].ReadOnly {
+		t.Error("StoredFields modified its input")
+	}
+}

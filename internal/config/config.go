@@ -64,6 +64,8 @@ type FieldConfig struct {
 	// stored one only by that whitespace, and a read-only stored_<name> attribute
 	// carries what the API stored.
 	TrimmedByAPI bool `yaml:"trimmed_by_api"`
+	// Sensitive marks the attribute sensitive, so Terraform redacts it in output.
+	Sensitive bool `yaml:"sensitive"`
 }
 
 // LinkResourceConfig defines configuration for a linked resource

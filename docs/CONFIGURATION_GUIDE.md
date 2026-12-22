@@ -117,6 +117,9 @@ set_fields:
     trimmed_by_api: true
 ```
 
+`sensitive: true` marks an attribute sensitive, so Terraform redacts it in plan
+and state output; a `stored_<name>` copy is as sensitive as its source.
+
 To keep a globally excluded field on one resource, list it under `included_fields`:
 
 ```yaml

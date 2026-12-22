@@ -3,9 +3,13 @@ package common
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
+	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
+	"github.com/hashicorp/terraform-plugin-go/tftypes"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/retry"
 	"github.com/waldur/terraform-provider-waldur/internal/client"
 )
@@ -60,6 +64,36 @@ func OrderState(order *OrderDetails) string {
 		return ""
 	}
 	return *order.State
+}
+
+// IsWaitTimeout reports whether a wait ended only because its time ran out (the
+// wait's own timeout or the context deadline), not because the order failed or
+// the API returned an error.
+func IsWaitTimeout(err error) bool {
+	var timeoutErr *retry.TimeoutError
+	if errors.As(err, &timeoutErr) {
+		return timeoutErr.LastError == nil
+	}
+	return errors.Is(err, context.DeadlineExceeded)
+}
+
+// NullUnknownValues replaces every unknown value in the state, nested ones
+// included, with a null of the same type. A create that ends without error must
+// not leave unknown values, or OpenTofu rejects the result.
+func NullUnknownValues(state *tfsdk.State) diag.Diagnostics {
+	var diags diag.Diagnostics
+	raw, err := tftypes.Transform(state.Raw, func(_ *tftypes.AttributePath, v tftypes.Value) (tftypes.Value, error) {
+		if !v.IsKnown() {
+			return tftypes.NewValue(v.Type(), nil), nil
+		}
+		return v, nil
+	})
+	if err != nil {
+		diags.AddError("Unable to Null Unknown Values", err.Error())
+		return diags
+	}
+	state.Raw = raw
+	return diags
 }
 
 // IsOrderFailed reports whether an order state is final without the resource being created.

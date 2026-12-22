@@ -1,10 +1,17 @@
 package common
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"testing"
+	"time"
 
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-go/tftypes"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/retry"
 )
 
 // JSONStringMap backs API maps whose values are not guaranteed to be strings,
@@ -141,5 +148,63 @@ func TestKeepUntrimmed(t *testing.T) {
 				t.Errorf("KeepUntrimmed(%v, %v) = %v, want %v", tt.prior, tt.api, got, tt.want)
 			}
 		})
+	}
+}
+
+// Only the wait running out may be reported as a warning; a failed order or an
+// API error must stay an error.
+func TestIsWaitTimeout(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"wait timeout", &retry.TimeoutError{Timeout: 5 * time.Second, LastState: "executing"}, true},
+		{"context deadline", fmt.Errorf("waiting: %w", context.DeadlineExceeded), true},
+		{"erred order", errors.New("order failed: boom"), false},
+		{"timeout after a refresh error", &retry.TimeoutError{LastError: errors.New("order failed: boom")}, false},
+		{"context canceled", context.Canceled, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := IsWaitTimeout(tt.err); got != tt.want {
+				t.Errorf("IsWaitTimeout(%v) = %v, want %v", tt.err, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestNullUnknownValues(t *testing.T) {
+	portType := tftypes.Object{AttributeTypes: map[string]tftypes.Type{"mac": tftypes.String}}
+	objType := tftypes.Object{AttributeTypes: map[string]tftypes.Type{
+		"id":    tftypes.String,
+		"name":  tftypes.String,
+		"ports": tftypes.List{ElementType: portType},
+		"tags":  tftypes.List{ElementType: tftypes.String},
+	}}
+	state := tfsdk.State{Raw: tftypes.NewValue(objType, map[string]tftypes.Value{
+		"id":   tftypes.NewValue(tftypes.String, tftypes.UnknownValue),
+		"name": tftypes.NewValue(tftypes.String, "vm"),
+		"ports": tftypes.NewValue(tftypes.List{ElementType: portType}, []tftypes.Value{
+			tftypes.NewValue(portType, map[string]tftypes.Value{"mac": tftypes.NewValue(tftypes.String, tftypes.UnknownValue)}),
+		}),
+		"tags": tftypes.NewValue(tftypes.List{ElementType: tftypes.String}, tftypes.UnknownValue),
+	})}
+	if diags := NullUnknownValues(&state); diags.HasError() {
+		t.Fatalf("NullUnknownValues: %v", diags)
+	}
+	if !state.Raw.IsFullyKnown() {
+		t.Fatalf("unknown values remain: %v", state.Raw)
+	}
+	want := tftypes.NewValue(objType, map[string]tftypes.Value{
+		"id":   tftypes.NewValue(tftypes.String, nil),
+		"name": tftypes.NewValue(tftypes.String, "vm"),
+		"ports": tftypes.NewValue(tftypes.List{ElementType: portType}, []tftypes.Value{
+			tftypes.NewValue(portType, map[string]tftypes.Value{"mac": tftypes.NewValue(tftypes.String, nil)}),
+		}),
+		"tags": tftypes.NewValue(tftypes.List{ElementType: tftypes.String}, nil),
+	})
+	if !state.Raw.Equal(want) {
+		t.Errorf("got %v, want %v", state.Raw, want)
 	}
 }

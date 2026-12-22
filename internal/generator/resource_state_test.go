@@ -309,8 +309,32 @@ func TestOrderCreate_RecordsPendingOrderWhenWaitFails(t *testing.T) {
 	if record < 0 {
 		t.Fatalf("failed order wait does not record the order:\n%s", b)
 	}
-	if set := strings.Index(b, "resp.State.Set(ctx, &data)"); set < 0 || set < record {
+	set := strings.Index(b, "resp.State.Set(ctx, &data)")
+	if set < 0 || set < record {
 		t.Errorf("failed order wait must record the order and persist state:\n%s", b)
+	}
+	if nulls := strings.Index(b, "common.NullUnknownValues(&resp.State)"); nulls < set {
+		t.Errorf("unknown values must be nulled after the state is written:\n%s", b)
+	}
+
+	// The wait running out is a warning, so the entry is not tainted.
+	timeout := blocksAfter(b, 0, "if common.IsWaitTimeout(err) {")
+	if len(timeout) != 1 {
+		t.Fatalf("no timeout branch in the failed order wait:\n%s", b)
+	}
+	tb := timeout[0].Body
+	if !strings.Contains(tb, "resp.Diagnostics.AddWarning(") || !strings.Contains(tb, "*orderRes.Uuid") || !strings.Contains(tb, "return") {
+		t.Errorf("timeout branch must warn, name the order and return:\n%s", tb)
+	}
+	if strings.Contains(tb, "AddError(") {
+		t.Errorf("timeout branch must not report an error:\n%s", tb)
+	}
+
+	// Anything else (an erred, rejected or canceled order, an API error) stays an
+	// error, so the entry is tainted.
+	rest := b[strings.Index(b, tb)+len(tb):]
+	if !strings.Contains(rest, `resp.Diagnostics.AddError("Order Failed", err.Error())`) {
+		t.Errorf("a failed order must still be an error:\n%s", b)
 	}
 }
 
@@ -385,5 +409,25 @@ func TestTrimmedByAPI_Mapping(t *testing.T) {
 	}
 	if !strings.Contains(buf.String(), `json:"user_data`) || strings.Contains(buf.String(), "stored_user_data") {
 		t.Errorf("response struct must decode user_data and nothing for stored_user_data:\n%s", buf.String())
+	}
+}
+
+// Update on a resource whose creation order still runs has no UUID to work with;
+// reading "" back would 404 and drop the entry, so the next apply orders a
+// duplicate. It must stop before touching the API.
+func TestOrderUpdate_RefusesWithoutResourceUUID(t *testing.T) {
+	body := renderDefine(t, "resource_update", standardFiles("plugins/order/resource.tmpl"), orderPluginData())
+
+	guard := strings.Index(body, `if state.UUID.IsNull() || state.UUID.ValueString() == "" {`)
+	if guard < 0 {
+		t.Fatalf("update has no guard for a missing resource UUID:\n%s", body)
+	}
+	for _, call := range []string{"r.client.Update(ctx", "r.client.Get(ctx"} {
+		if i := strings.Index(body, call); i >= 0 && i < guard {
+			t.Errorf("%s runs before the missing-UUID guard", call)
+		}
+	}
+	if b := blocksAfter(body, guard, "if state.UUID.IsNull()"); len(b) == 0 || !strings.Contains(b[0].Body, "AddError(") {
+		t.Errorf("missing-UUID guard must report an error")
 	}
 }

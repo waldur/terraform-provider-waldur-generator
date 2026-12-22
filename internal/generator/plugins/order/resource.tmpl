@@ -79,9 +79,19 @@
 		// Keep the order with the half-created resource: Waldur may still finish it,
 		// and the next refresh then adopts the resource instead of ordering it again.
 		resp.Diagnostics.Append(resp.Private.SetKey(ctx, common.PendingOrderKey, common.EncodePendingOrder(*orderRes.Uuid))...)
-		// Attributes only the finished resource can fill are saved as null, not unknown.
-		r.resolveUnknownAttributes(&data)
 		{{- template "persist_partial_create_state" . }}
+		// Attributes only the finished resource can fill are saved as null, not unknown.
+		resp.Diagnostics.Append(common.NullUnknownValues(&resp.State)...)
+		if common.IsWaitTimeout(err) {
+			// Only the wait ran out: a warning, so the entry is not tainted and the
+			// next refresh adopts the resource as it is.
+			resp.Diagnostics.AddWarning(
+				"Order Still Running",
+				fmt.Sprintf("Waldur is still running order %s for this {{ .Name | humanize }}. "+
+					"The resource will be picked up on the next refresh.", *orderRes.Uuid),
+			)
+			return
+		}
 		resp.Diagnostics.AddError("Order Failed", err.Error())
 		return
 	}
@@ -122,6 +132,18 @@
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &data)...)
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	if resp.Diagnostics.HasError() { return }
+
+	// A create whose order was still running when it returned left no resource
+	// UUID; the next refresh after the order finishes fills it in (see
+	// resource_read). Until then there is nothing to update, and reading "" back
+	// would look like a deleted resource and drop the entry.
+	if state.UUID.IsNull() || state.UUID.ValueString() == "" {
+		resp.Diagnostics.AddError(
+			"{{ .Name | humanize }} Still Being Created",
+			"Its creation order is still running in Waldur. Retry once the order has finished.",
+		)
+		return
+	}
 
 	// Phase 1: Standard PATCH (Simple fields)
 	// We compare the plan (data) with the state (state) to determine which fields changed.

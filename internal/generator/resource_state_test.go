@@ -276,3 +276,83 @@ func TestNullTimeouts_MatchesSchemaBlock(t *testing.T) {
 		}
 	}
 }
+
+func orderPluginData() *common.ResourceData {
+	return &common.ResourceData{
+		Name:     "openstack_instance",
+		Plugin:   "order",
+		IsOrder:  true,
+		APIPaths: map[string]string{"Create": "/api/openstack-instances/"},
+		ModelFields: []common.FieldInfo{
+			{Name: "marketplace_resource_uuid", Type: "string", GoType: "types.String"},
+		},
+	}
+}
+
+// When Create stops waiting for its order (create timeout), the half-created
+// resource is written to state without a resource UUID. The order UUID has to go
+// with it, or the next refresh cannot find the resource Waldur creates later: it
+// drops the entry and the next apply orders a duplicate.
+func TestOrderCreate_RecordsPendingOrderWhenWaitFails(t *testing.T) {
+	body := renderDefine(t, "resource_create", standardFiles("plugins/order/resource.tmpl"), orderPluginData())
+
+	wait := strings.Index(body, "common.WaitForOrder(")
+	if wait < 0 {
+		t.Fatalf("order wait not found:\n%s", body)
+	}
+	own := blocksAfter(body, wait, "if err != nil {")
+	if len(own) == 0 {
+		t.Fatal("order wait has no error check")
+	}
+	b := own[0].Body
+	record := strings.Index(b, "resp.Private.SetKey(ctx, common.PendingOrderKey, common.EncodePendingOrder(*orderRes.Uuid))")
+	if record < 0 {
+		t.Fatalf("failed order wait does not record the order:\n%s", b)
+	}
+	if set := strings.Index(b, "resp.State.Set(ctx, &data)"); set < 0 || set < record {
+		t.Errorf("failed order wait must record the order and persist state:\n%s", b)
+	}
+}
+
+// Read must look the pending order up before it reads the resource by UUID: the
+// UUID is empty until the order is done, and reading "" ends in RemoveResource.
+func TestOrderRead_ResolvesPendingOrderBeforeReading(t *testing.T) {
+	body := renderDefine(t, "resource_read", standardFiles("plugins/order/resource.tmpl"), orderPluginData())
+
+	lookup := strings.Index(body, "req.Private.GetKey(ctx, common.PendingOrderKey)")
+	get := strings.Index(body, "r.client.Get(ctx, data.UUID.ValueString())")
+	if lookup < 0 || get < 0 || lookup > get {
+		t.Fatalf("pending order must be resolved before the resource read:\n%s", body)
+	}
+	pending := body[lookup:get]
+	for _, want := range []string{
+		`case state == "done":`,
+		"data.UUID = types.StringValue(uuid)",
+		"case common.IsOrderFailed(state):",
+		"resp.State.RemoveResource(ctx)",
+		"resp.Diagnostics.AddWarning(",
+	} {
+		if !strings.Contains(pending, want) {
+			t.Errorf("pending-order branch lacks %q:\n%s", want, pending)
+		}
+	}
+	// While the order runs, the prior state must be kept as is.
+	if strings.Contains(pending, "resp.State.Set(") {
+		t.Errorf("pending-order branch rewrites state:\n%s", pending)
+	}
+}
+
+// Destroying a half-created resource must terminate what the order created, not
+// post a termination for an empty UUID.
+func TestOrderDelete_ResolvesPendingOrderBeforeTerminating(t *testing.T) {
+	body := renderDefine(t, "resource_delete", standardFiles("plugins/order/resource.tmpl"), orderPluginData())
+
+	lookup := strings.Index(body, "req.Private.GetKey(ctx, common.PendingOrderKey)")
+	terminate := strings.Index(body, "r.client.Terminate(ctx")
+	if lookup < 0 || terminate < 0 || lookup > terminate {
+		t.Fatalf("pending order must be resolved before terminating:\n%s", body)
+	}
+	if !strings.Contains(body[lookup:terminate], "data.MarketplaceResourceUuid = types.StringPointerValue(order.MarketplaceResourceUuid)") {
+		t.Errorf("marketplace resource UUID is not taken from the order:\n%s", body[lookup:terminate])
+	}
+}

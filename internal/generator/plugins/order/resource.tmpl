@@ -76,6 +76,11 @@
 	// Wait for the order to reach a terminal state (done/erred)
 	finalOrder, err := common.WaitForOrder(ctx, r.client.Client, *orderRes.Uuid, timeout)
 	if err != nil {
+		// Keep the order with the half-created resource: Waldur may still finish it,
+		// and the next refresh then adopts the resource instead of ordering it again.
+		resp.Diagnostics.Append(resp.Private.SetKey(ctx, common.PendingOrderKey, common.EncodePendingOrder(*orderRes.Uuid))...)
+		// Attributes only the finished resource can fill are saved as null, not unknown.
+		r.resolveUnknownAttributes(&data)
 		{{- template "persist_partial_create_state" . }}
 		resp.Diagnostics.AddError("Order Failed", err.Error())
 		return
@@ -221,6 +226,43 @@
 	var data {{ .Name | title }}ResourceModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &data)...)
 	if resp.Diagnostics.HasError() { return }
+	{{- $hasMarketplaceUUID := false }}
+	{{- range .ModelFields }}
+	{{- if eq .Name "marketplace_resource_uuid" }}{{ $hasMarketplaceUUID = true }}{{ end }}
+	{{- end }}
+
+	// A create that stopped waiting for its order left no resource UUID: take it
+	// from the order, which must have finished before the resource can be terminated.
+	if data.UUID.IsNull() || data.UUID.ValueString() == "" {
+		pending, diags := req.Private.GetKey(ctx, common.PendingOrderKey)
+		resp.Diagnostics.Append(diags...)
+		if orderUUID := common.DecodePendingOrder(pending); orderUUID != "" {
+			order, err := common.GetOrder(ctx, r.client.Client, orderUUID)
+			if err != nil {
+				if IsNotFoundError(err) {
+					return
+				}
+				resp.Diagnostics.AddError("Unable to Read Creation Order", err.Error())
+				return
+			}
+			state := common.OrderState(order)
+			if common.IsOrderFailed(state) {
+				// Nothing was created.
+				return
+			}
+			if state != "done" {
+				resp.Diagnostics.AddError(
+					"{{ .Name | humanize }} Still Being Created",
+					fmt.Sprintf("Its creation order %s is %s. Retry once the order has finished.", orderUUID, state),
+				)
+				return
+			}
+			data.UUID = types.StringValue(common.ResolveResourceUUID(order))
+			{{- if $hasMarketplaceUUID }}
+			data.MarketplaceResourceUuid = types.StringPointerValue(order.MarketplaceResourceUuid)
+			{{- end }}
+		}
+	}
 
 	// Order-based Delete
 	{{- if eq .Name "openstack_instance" }}
@@ -256,10 +298,6 @@
 	{{- end }}
 
 	// Submit termination order
-	{{- $hasMarketplaceUUID := false }}
-	{{- range .ModelFields }}
-	{{- if eq .Name "marketplace_resource_uuid" }}{{ $hasMarketplaceUUID = true }}{{ end }}
-	{{- end }}
 	resourceID := data.UUID.ValueString()
 	{{- if $hasMarketplaceUUID }}
 	if !data.MarketplaceResourceUuid.IsNull() && !data.MarketplaceResourceUuid.IsUnknown() {
@@ -289,6 +327,44 @@
 {{- end }}
 
 {{- define "resource_read" }}
+	// A create that stopped waiting for its order (see resource_create) left no
+	// resource UUID. Adopt the resource once Waldur has finished the order; keep the
+	// entry while the order runs; drop it if the order failed, so it is created anew.
+	if data.UUID.IsNull() || data.UUID.ValueString() == "" {
+		pending, diags := req.Private.GetKey(ctx, common.PendingOrderKey)
+		resp.Diagnostics.Append(diags...)
+		if orderUUID := common.DecodePendingOrder(pending); orderUUID != "" {
+			order, err := common.GetOrder(ctx, r.client.Client, orderUUID)
+			if err != nil {
+				if IsNotFoundError(err) {
+					resp.State.RemoveResource(ctx)
+					return
+				}
+				resp.Diagnostics.AddError("Unable to Read Creation Order", err.Error())
+				return
+			}
+			state := common.OrderState(order)
+			switch {
+			case state == "done":
+				uuid := common.ResolveResourceUUID(order)
+				if uuid == "" {
+					resp.Diagnostics.AddError("Resource UUID Missing", fmt.Sprintf("Order %s completed but resource UUID is missing", orderUUID))
+					return
+				}
+				data.UUID = types.StringValue(uuid)
+				resp.Diagnostics.Append(resp.Private.SetKey(ctx, common.PendingOrderKey, nil)...)
+			case common.IsOrderFailed(state):
+				resp.State.RemoveResource(ctx)
+				return
+			default:
+				resp.Diagnostics.AddWarning(
+					"{{ .Name | humanize }} Still Being Created",
+					fmt.Sprintf("Its creation order %s is %s; the resource is adopted once the order has finished.", orderUUID, state),
+				)
+				return
+			}
+		}
+	}
 	{{ template "resource_read_base" . }}
 	if resp.Diagnostics.HasError() {
 		return

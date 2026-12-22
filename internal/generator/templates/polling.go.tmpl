@@ -2,6 +2,7 @@ package common
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -23,6 +24,49 @@ func ResolveResourceUUID(orderRes *OrderDetails) string {
 	return ""
 }
 
+// PendingOrderKey is the private state key under which Create records the order of
+// a resource whose creation it stopped waiting for (timeout, cancellation). The next
+// refresh reads it to adopt the resource once Waldur finishes the order, instead of
+// losing track of it and ordering the resource again.
+const PendingOrderKey = "pending_order_uuid"
+
+// EncodePendingOrder returns the private state value for PendingOrderKey.
+func EncodePendingOrder(orderUUID string) []byte {
+	value, _ := json.Marshal(orderUUID)
+	return value
+}
+
+// DecodePendingOrder returns the order UUID stored under PendingOrderKey, or "".
+func DecodePendingOrder(value []byte) string {
+	var orderUUID string
+	if len(value) == 0 || json.Unmarshal(value, &orderUUID) != nil {
+		return ""
+	}
+	return orderUUID
+}
+
+// GetOrder fetches a marketplace order once, without waiting for it.
+func GetOrder(ctx context.Context, c *client.Client, orderUUID string) (*OrderDetails, error) {
+	var res OrderDetails
+	if err := c.GetURL(ctx, fmt.Sprintf("/api/marketplace-orders/%s/", orderUUID), &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// OrderState returns the state of an order, or "" when it carries none.
+func OrderState(order *OrderDetails) string {
+	if order == nil || order.State == nil {
+		return ""
+	}
+	return *order.State
+}
+
+// IsOrderFailed reports whether an order state is final without the resource being created.
+func IsOrderFailed(state string) bool {
+	return state == "erred" || state == "rejected" || state == "canceled"
+}
+
 // WaitForOrder blocks until a marketplace order reaches the "done" state.
 func WaitForOrder(ctx context.Context, c *client.Client, orderUUID string, timeout time.Duration) (*OrderDetails, error) {
 	stateConf := &retry.StateChangeConf{
@@ -35,11 +79,8 @@ func WaitForOrder(ctx context.Context, c *client.Client, orderUUID string, timeo
 				return nil, "", err
 			}
 
-			state := ""
-			if res.State != nil {
-				state = *res.State
-			}
-			if state == "erred" || state == "rejected" || state == "canceled" {
+			state := OrderState(&res)
+			if IsOrderFailed(state) {
 				msg := ""
 				if res.ErrorMessage != nil {
 					msg = *res.ErrorMessage

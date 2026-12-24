@@ -35,8 +35,9 @@ func ResolveResourceUUID(orderRes *OrderDetails) string {
 const PendingOrderKey = "pending_order_uuid"
 
 // TerminationOrderKey is the private state key under which Delete records a
-// termination order it stopped waiting for, so the next destroy resumes waiting
-// for it instead of submitting a second termination.
+// termination order it stopped waiting for (timeout, API error, cancellation), so
+// the next destroy resumes waiting for it instead of submitting a second
+// termination, which Waldur refuses while the first is open.
 const TerminationOrderKey = "termination_order_uuid"
 
 // EncodePendingOrder returns the private state value for PendingOrderKey.

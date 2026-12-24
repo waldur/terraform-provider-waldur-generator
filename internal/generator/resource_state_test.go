@@ -494,9 +494,8 @@ func TestOrderDelete_ResumesTerminationOrder(t *testing.T) {
 	if wait < 0 || len(own) == 0 {
 		t.Fatalf("termination wait has no error check:\n%s", body)
 	}
-	timeout := blocksAfter(own[0].Body, 0, "if common.IsWaitTimeout(err) {")
-	if len(timeout) != 1 || !strings.Contains(timeout[0].Body, "resp.Private.SetKey(ctx, common.TerminationOrderKey, common.EncodePendingOrder(orderUUID))") {
-		t.Errorf("a timed-out termination wait must store the order:\n%s", own[0].Body)
+	if strings.Contains(own[0].Body, "IsWaitTimeout") || !strings.Contains(own[0].Body, "resp.Private.SetKey(ctx, common.TerminationOrderKey, common.EncodePendingOrder(orderUUID))") {
+		t.Errorf("a termination wait that fails for any reason must store the order:\n%s", own[0].Body)
 	}
 	if !strings.Contains(own[0].Body, `resp.Diagnostics.AddError("Termination Order Failed"`) {
 		t.Errorf("a failed termination wait must stay an error:\n%s", own[0].Body)

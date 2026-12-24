@@ -372,10 +372,10 @@
 
 		_, err := common.WaitForOrder(ctx, r.client.Client, orderUUID, timeout)
 		if err != nil {
-			if common.IsWaitTimeout(err) {
-				// Kept with the entry: the next destroy resumes this order.
-				resp.Diagnostics.Append(resp.Private.SetKey(ctx, common.TerminationOrderKey, common.EncodePendingOrder(orderUUID))...)
-			}
+			// Kept with the entry whatever stopped the wait (timeout, an API error,
+			// cancellation): the next destroy resumes this order if it is still open,
+			// and submits a new termination only if it failed.
+			resp.Diagnostics.Append(resp.Private.SetKey(ctx, common.TerminationOrderKey, common.EncodePendingOrder(orderUUID))...)
 			resp.Diagnostics.AddError("Termination Order Failed", err.Error())
 			return
 		}

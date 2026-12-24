@@ -101,7 +101,24 @@ func NullUnknownValues(state *tfsdk.State) diag.Diagnostics {
 	return diags
 }
 
-// IsOrderFailed reports whether an order state is final without the resource being created.
+// ErredOrderDetail describes an erred creation order for a warning. Unlike a
+// rejected or canceled order, an erred one leaves its marketplace resource in
+// Waldur in state Erred, and a partly created resource may exist behind it.
+func ErredOrderDetail(orderUUID string, order *OrderDetails) string {
+	msg := "no error message"
+	if order != nil && order.ErrorMessage != nil && *order.ErrorMessage != "" {
+		msg = *order.ErrorMessage
+	}
+	resource := ""
+	if order != nil && order.MarketplaceResourceUuid != nil && *order.MarketplaceResourceUuid != "" {
+		resource = " " + *order.MarketplaceResourceUuid
+	}
+	return fmt.Sprintf("Creation order %s erred: %s. Waldur keeps its marketplace resource%s in state Erred, "+
+		"and a partly created resource may exist behind it; clean it up in Waldur.", orderUUID, msg, resource)
+}
+
+// IsOrderFailed reports whether an order state is final without the order having
+// succeeded (erred, rejected or canceled).
 func IsOrderFailed(state string) bool {
 	return state == "erred" || state == "rejected" || state == "canceled"
 }

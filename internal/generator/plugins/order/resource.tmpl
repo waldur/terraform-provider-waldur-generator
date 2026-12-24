@@ -92,7 +92,7 @@
 			)
 			return
 		}
-		resp.Diagnostics.AddError("Order Failed", err.Error())
+		resp.Diagnostics.AddError("Order Failed", fmt.Sprintf("Order %s: %s", *orderRes.Uuid, err))
 		return
 	}
 	
@@ -269,7 +269,11 @@
 			}
 			state := common.OrderState(order)
 			if common.IsOrderFailed(state) {
-				// Nothing was created.
+				// A rejected or canceled order created nothing. An erred one may have:
+				// Waldur keeps its resource in state Erred.
+				if state == "erred" {
+					resp.Diagnostics.AddWarning("Creation Order Erred", common.ErredOrderDetail(orderUUID, order))
+				}
 				return
 			}
 			if state != "done" {
@@ -406,6 +410,12 @@
 				data.UUID = types.StringValue(uuid)
 				resp.Diagnostics.Append(resp.Private.SetKey(ctx, common.PendingOrderKey, nil)...)
 			case common.IsOrderFailed(state):
+				// The entry is dropped so the resource is created anew. An erred order
+				// may have left a resource behind, which Waldur keeps in state Erred.
+				if state == "erred" {
+					resp.Diagnostics.AddWarning("Creation Order Erred", common.ErredOrderDetail(orderUUID, order)+
+						" The entry is removed, so the next apply creates the {{ .Name | humanize }} again.")
+				}
 				resp.State.RemoveResource(ctx)
 				return
 			default:

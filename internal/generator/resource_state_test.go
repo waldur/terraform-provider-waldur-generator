@@ -333,7 +333,7 @@ func TestOrderCreate_RecordsPendingOrderWhenWaitFails(t *testing.T) {
 	// Anything else (an erred, rejected or canceled order, an API error) stays an
 	// error, so the entry is tainted.
 	rest := b[strings.Index(b, tb)+len(tb):]
-	if !strings.Contains(rest, `resp.Diagnostics.AddError("Order Failed", err.Error())`) {
+	if !strings.Contains(rest, `resp.Diagnostics.AddError("Order Failed", fmt.Sprintf("Order %s: %s", *orderRes.Uuid, err))`) {
 		t.Errorf("a failed order must still be an error:\n%s", b)
 	}
 }
@@ -500,5 +500,32 @@ func TestOrderDelete_ResumesTerminationOrder(t *testing.T) {
 	}
 	if !strings.Contains(own[0].Body, `resp.Diagnostics.AddError("Termination Order Failed"`) {
 		t.Errorf("a failed termination wait must stay an error:\n%s", own[0].Body)
+	}
+}
+
+// An erred creation order leaves its marketplace resource in Waldur (state
+// Erred), so dropping the entry must not be silent: Read and Delete warn with
+// the order and its error message. Rejected and canceled orders stay silent.
+func TestOrderReadDelete_WarnOnErredCreationOrder(t *testing.T) {
+	for _, define := range []string{"resource_read", "resource_delete"} {
+		t.Run(define, func(t *testing.T) {
+			body := renderDefine(t, define, standardFiles("plugins/order/resource.tmpl"), orderPluginData())
+			failed := strings.Index(body, "common.IsOrderFailed(state)")
+			if failed < 0 {
+				t.Fatalf("no failed-order branch:\n%s", body)
+			}
+			erred := blocksAfter(body, failed, `if state == "erred" {`)
+			if len(erred) == 0 || !strings.Contains(erred[0].Body, `resp.Diagnostics.AddWarning("Creation Order Erred", common.ErredOrderDetail(orderUUID, order)`) {
+				t.Fatalf("erred creation order must be reported with a warning:\n%s", body[failed:])
+			}
+			if define == "resource_read" {
+				if remove := strings.Index(body[erred[0].End:], "resp.State.RemoveResource(ctx)"); remove < 0 {
+					t.Errorf("the entry must still be dropped after the warning")
+				}
+			}
+			if strings.Contains(body, "Nothing was created") {
+				t.Errorf("an erred order may have created something")
+			}
+		})
 	}
 }

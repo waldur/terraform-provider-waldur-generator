@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -206,5 +207,18 @@ func TestNullUnknownValues(t *testing.T) {
 	})
 	if !state.Raw.Equal(want) {
 		t.Errorf("got %v, want %v", state.Raw, want)
+	}
+}
+
+func TestErredOrderDetail(t *testing.T) {
+	msg, resource := "quota exceeded", "8f2c"
+	got := ErredOrderDetail("o-1", &OrderDetails{ErrorMessage: &msg, MarketplaceResourceUuid: &resource})
+	for _, want := range []string{"o-1", "quota exceeded", "8f2c", "Erred"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("detail lacks %q: %s", want, got)
+		}
+	}
+	if got := ErredOrderDetail("o-2", &OrderDetails{}); !strings.Contains(got, "o-2") || !strings.Contains(got, "no error message") {
+		t.Errorf("detail without a message: %s", got)
 	}
 }

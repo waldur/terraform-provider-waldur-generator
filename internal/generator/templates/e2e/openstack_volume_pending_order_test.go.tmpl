@@ -1,0 +1,145 @@
+package e2e_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/hashicorp/terraform-plugin-framework/providerserver"
+	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
+	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/terraform"
+
+	"github.com/waldur/terraform-provider-waldur/internal/provider"
+	"github.com/waldur/terraform-provider-waldur/internal/sdk/common"
+)
+
+// fakeOrderAPI is a minimal Waldur API for one order-created volume. The creation
+// order stays executing until finish() is called, as if Waldur were slower than
+// the create timeout.
+type fakeOrderAPI struct {
+	mu           sync.Mutex
+	url          string
+	createOrders int
+	orderDone    bool
+}
+
+func (f *fakeOrderAPI) finish() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.orderDone = true
+}
+
+func (f *fakeOrderAPI) orders() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.createOrders
+}
+
+func (f *fakeOrderAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	reply := func(body map[string]interface{}) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(body)
+	}
+	switch {
+	case r.Method == http.MethodPost && r.URL.Path == "/api/marketplace-orders/":
+		f.createOrders++
+		reply(map[string]interface{}{"uuid": "create-order", "state": "executing"})
+	case r.Method == http.MethodGet && r.URL.Path == "/api/marketplace-orders/create-order/":
+		if !f.orderDone {
+			reply(map[string]interface{}{"uuid": "create-order", "state": "executing"})
+			return
+		}
+		reply(map[string]interface{}{"uuid": "create-order", "state": "done", "resource_uuid": "vol-1", "marketplace_resource_uuid": "mres-1"})
+	case r.Method == http.MethodGet && r.URL.Path == "/api/openstack-volumes/vol-1/":
+		reply(map[string]interface{}{
+			"uuid": "vol-1", "name": "tf-pending", "state": "OK", "marketplace_resource_uuid": "mres-1",
+			"project": f.url + "/api/projects/p-1/", "url": f.url + "/api/openstack-volumes/vol-1/",
+		})
+	case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/terminate/"):
+		reply(map[string]interface{}{"order_uuid": "terminate-order"})
+	case r.Method == http.MethodGet && r.URL.Path == "/api/marketplace-orders/terminate-order/":
+		reply(map[string]interface{}{"uuid": "terminate-order", "state": "done"})
+	default:
+		http.Error(w, fmt.Sprintf(`{"detail": "unexpected %s %s"}`, r.Method, r.URL.Path), http.StatusNotFound)
+	}
+}
+
+// A create whose order outlives the create timeout succeeds with a warning and
+// leaves an untainted entry without an id; once Waldur finishes the order, the
+// next refresh adopts the resource from the order kept in private state. One
+// order is placed in all.
+func TestOpenstackVolume_CreateTimeoutAdoptsOrder(t *testing.T) {
+	if os.Getenv("TF_ACC") == "" {
+		t.Skip("Skipping acceptance test")
+	}
+	common.DefaultPollDelay = 10 * time.Millisecond
+	common.DefaultPollMinTimeout = 10 * time.Millisecond
+
+	api := &fakeOrderAPI{}
+	server := httptest.NewServer(api)
+	defer server.Close()
+	api.url = server.URL
+
+	config := fmt.Sprintf(`
+provider "waldur" {
+  endpoint = %[1]q
+  token    = "test-token"
+}
+
+resource "waldur_openstack_volume" "test" {
+  name     = "tf-pending"
+  project  = "%[1]s/api/projects/p-1/"
+  offering = "%[1]s/api/marketplace-public-offerings/o-1/"
+  timeouts {
+    create = "1s"
+  }
+}
+`, server.URL)
+
+	const addr = "waldur_openstack_volume.test"
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: map[string]func() (tfprotov6.ProviderServer, error){
+			"waldur": providerserver.NewProtocol6WithError(provider.NewWithHTTPClient("test", server.Client())()),
+		},
+		Steps: []resource.TestStep{
+			{
+				// The wait runs out: no error, so no taint (a tainted entry would
+				// leave a replacement in the post-apply plan and fail the step).
+				Config: config,
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckNoResourceAttr(addr, "marketplace_resource_uuid"),
+					func(s *terraform.State) error {
+						if rs := s.RootModule().Resources[addr]; rs == nil || rs.Primary.Tainted {
+							return fmt.Errorf("%s missing or tainted", addr)
+						}
+						return nil
+					},
+				),
+			},
+			{
+				// Waldur finishes the order; the refresh adopts the volume.
+				PreConfig: api.finish,
+				Config:    config,
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(addr, "id", "vol-1"),
+					resource.TestCheckResourceAttr(addr, "marketplace_resource_uuid", "mres-1"),
+					func(*terraform.State) error {
+						if n := api.orders(); n != 1 {
+							return fmt.Errorf("placed %d creation orders, want 1", n)
+						}
+						return nil
+					},
+				),
+			},
+		},
+	})
+}

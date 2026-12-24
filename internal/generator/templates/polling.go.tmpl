@@ -34,6 +34,11 @@ func ResolveResourceUUID(orderRes *OrderDetails) string {
 // losing track of it and ordering the resource again.
 const PendingOrderKey = "pending_order_uuid"
 
+// TerminationOrderKey is the private state key under which Delete records a
+// termination order it stopped waiting for, so the next destroy resumes waiting
+// for it instead of submitting a second termination.
+const TerminationOrderKey = "termination_order_uuid"
+
 // EncodePendingOrder returns the private state value for PendingOrderKey.
 func EncodePendingOrder(orderUUID string) []byte {
 	value, _ := json.Marshal(orderUUID)

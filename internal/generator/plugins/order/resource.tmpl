@@ -286,6 +286,30 @@
 		}
 	}
 
+	// A previous destroy stopped waiting for its termination order. Resume waiting
+	// for it while it is open: Waldur refuses a second termination until then.
+	orderUUID := ""
+	previous, diags := req.Private.GetKey(ctx, common.TerminationOrderKey)
+	resp.Diagnostics.Append(diags...)
+	if previousUUID := common.DecodePendingOrder(previous); previousUUID != "" {
+		order, err := common.GetOrder(ctx, r.client.Client, previousUUID)
+		if err != nil && !IsNotFoundError(err) {
+			resp.Diagnostics.AddError("Unable to Read Termination Order", err.Error())
+			return
+		}
+		if err == nil {
+			state := common.OrderState(order)
+			if state == "done" {
+				return
+			}
+			if !common.IsOrderFailed(state) {
+				orderUUID = previousUUID
+			}
+		}
+		// A failed or vanished termination order: submit a new one.
+	}
+
+	if orderUUID == "" {
 	// Order-based Delete
 	{{- if eq .Name "openstack_instance" }}
 	// OpenStack instances must be stopped before they can be terminated.
@@ -326,12 +350,14 @@
 		resourceID = data.MarketplaceResourceUuid.ValueString()
 	}
 	{{- end }}
-	orderUUID, err := r.client.Terminate(ctx, resourceID, payload)
+	terminationUUID, err := r.client.Terminate(ctx, resourceID, payload)
 	if err != nil {
 		resp.Diagnostics.AddError("Termination Failed", err.Error())
 		return
 	}
-	
+	orderUUID = terminationUUID
+	}
+
 	// Wait for deletion if order UUID is returned
 	if orderUUID != "" {
 		timeout, diags := data.Timeouts.Delete(ctx, common.DefaultDeleteTimeout)
@@ -342,6 +368,10 @@
 
 		_, err := common.WaitForOrder(ctx, r.client.Client, orderUUID, timeout)
 		if err != nil {
+			if common.IsWaitTimeout(err) {
+				// Kept with the entry: the next destroy resumes this order.
+				resp.Diagnostics.Append(resp.Private.SetKey(ctx, common.TerminationOrderKey, common.EncodePendingOrder(orderUUID))...)
+			}
 			resp.Diagnostics.AddError("Termination Order Failed", err.Error())
 			return
 		}

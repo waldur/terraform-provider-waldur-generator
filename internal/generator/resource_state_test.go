@@ -462,3 +462,43 @@ func renderField(t *testing.T, f common.FieldInfo) string {
 	}
 	return buf.String()
 }
+
+// A destroy whose termination wait ran out must remember the order, and the next
+// destroy must resume it rather than post a second termination, which Waldur
+// refuses (409/400) while the first is open.
+func TestOrderDelete_ResumesTerminationOrder(t *testing.T) {
+	body := renderDefine(t, "resource_delete", standardFiles("plugins/order/resource.tmpl"), orderPluginData())
+
+	lookup := strings.Index(body, "req.Private.GetKey(ctx, common.TerminationOrderKey)")
+	terminate := strings.Index(body, "r.client.Terminate(ctx")
+	if lookup < 0 || terminate < 0 || lookup > terminate {
+		t.Fatalf("stored termination order must be looked up before terminating:\n%s", body)
+	}
+	resume := body[lookup:terminate]
+	for _, want := range []string{
+		`if state == "done" {`,
+		"if !common.IsOrderFailed(state) {",
+		"orderUUID = previousUUID",
+	} {
+		if !strings.Contains(resume, want) {
+			t.Errorf("resume branch lacks %q:\n%s", want, resume)
+		}
+	}
+	guard := blocksAfter(body, lookup, `if orderUUID == "" {`)
+	if len(guard) == 0 || !strings.Contains(guard[0].Body, "r.client.Terminate(ctx") {
+		t.Fatalf("termination must only be submitted when no open order is resumed:\n%s", body)
+	}
+
+	wait := strings.Index(body, "common.WaitForOrder(")
+	own := blocksAfter(body, wait, "if err != nil {")
+	if wait < 0 || len(own) == 0 {
+		t.Fatalf("termination wait has no error check:\n%s", body)
+	}
+	timeout := blocksAfter(own[0].Body, 0, "if common.IsWaitTimeout(err) {")
+	if len(timeout) != 1 || !strings.Contains(timeout[0].Body, "resp.Private.SetKey(ctx, common.TerminationOrderKey, common.EncodePendingOrder(orderUUID))") {
+		t.Errorf("a timed-out termination wait must store the order:\n%s", own[0].Body)
+	}
+	if !strings.Contains(own[0].Body, `resp.Diagnostics.AddError("Termination Order Failed"`) {
+		t.Errorf("a failed termination wait must stay an error:\n%s", own[0].Body)
+	}
+}

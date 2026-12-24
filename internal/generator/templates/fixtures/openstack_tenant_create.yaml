@@ -588,3 +588,50 @@ interactions:
         status: 200 OK
         code: 200
         duration: 126.140981ms
+    - id: 11
+      request:
+        proto: HTTP/1.1
+        proto_major: 1
+        proto_minor: 1
+        content_length: 0
+        transfer_encoding: []
+        trailer: {}
+        host: 127.0.0.1:8000
+        remote_addr: ""
+        request_uri: ""
+        body: ""
+        form: {}
+        headers:
+            Accept:
+                - application/json
+            Authorization:
+                - Token c44bb36d6ac6fdd0cb62fa81bf09a8522ddacd19
+            Content-Type:
+                - application/json
+        url: http://127.0.0.1:8000/api/marketplace-orders/9c975ca4305b400daa2eecab88c6ae80/
+        method: GET
+      response:
+        proto: HTTP/1.1
+        proto_major: 1
+        proto_minor: 1
+        transfer_encoding: []
+        trailer: {}
+        content_length: 140
+        uncompressed: false
+        body: '{"uuid":"9c975ca4305b400daa2eecab88c6ae80","type":"Terminate","state":"done","marketplace_resource_uuid":"26f0d93751fd4bb889b1d352ca251e43"}'
+        headers:
+            Allow:
+                - GET, PUT, PATCH, DELETE, HEAD, OPTIONS
+            Content-Language:
+                - en
+            Content-Length:
+                - "140"
+            Content-Type:
+                - application/json; charset=utf-8
+            Vary:
+                - Accept, Accept-Language, Cookie, origin
+            X-Frame-Options:
+                - DENY
+        status: 200 OK
+        code: 200
+        duration: 10ms

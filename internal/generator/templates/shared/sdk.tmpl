@@ -99,7 +99,9 @@ type {{ $prefix }}{{ .Name | title }}Request struct {
 	{{- $prefix := .Prefix }}
 	{{- $pkgName := .Package }}
 	{{- range .Fields }}
+	{{- if not .StoredFrom }}
 	{{ template "struct_field" dict "Field" . "Package" $pkgName "Prefix" $prefix "Suffix" "Response" "Tags" "json tfsdk" }}
+	{{- end }}
 	{{- end }}
 {{- end }}
 

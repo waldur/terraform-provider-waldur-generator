@@ -123,6 +123,10 @@ func extractFieldsRecursive(cfg SchemaConfig, schemaRef *openapi3.SchemaRef, pat
 				field.UseStateForUnknown = true
 			}
 			field.UnknownIfNull = override.UnknownIfNull
+			field.TrimmedByAPI = override.TrimmedByAPI
+			if override.Sensitive {
+				field.Sensitive = true
+			}
 			if override.Optional {
 				field.Required = false
 			}

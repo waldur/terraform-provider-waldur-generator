@@ -431,3 +431,34 @@ func TestOrderUpdate_RefusesWithoutResourceUUID(t *testing.T) {
 		t.Errorf("missing-UUID guard must report an error")
 	}
 }
+
+// A trimmed_by_api field that forces replacement must only do so when it changes
+// beyond its surrounding whitespace; other force-new fields keep RequiresReplace.
+func TestTrimmedByAPI_ReplacesOnlyOnRealChange(t *testing.T) {
+	render := func(f common.FieldInfo) string {
+		common.CalculateSDKType(&f)
+		return renderField(t, f)
+	}
+	trimmed := render(common.FieldInfo{Name: "user_data", Type: "string", GoType: "types.String", ForceNew: true, TrimmedByAPI: true})
+	if !strings.Contains(trimmed, "common.RequiresReplaceIfTrimmedDiffers()") || strings.Contains(trimmed, "RequiresReplace(),") {
+		t.Errorf("trimmed force-new field must use RequiresReplaceIfTrimmedDiffers:\n%s", trimmed)
+	}
+	plain := render(common.FieldInfo{Name: "name", Type: "string", GoType: "types.String", ForceNew: true})
+	if !strings.Contains(plain, "stringplanmodifier.RequiresReplace(),") || strings.Contains(plain, "RequiresReplaceIfTrimmedDiffers") {
+		t.Errorf("plain force-new field must keep RequiresReplace:\n%s", plain)
+	}
+}
+
+// renderField renders the plan modifiers of one field.
+func renderField(t *testing.T, f common.FieldInfo) string {
+	t.Helper()
+	tmpl, err := template.New("schema").Funcs(GetFuncMap()).ParseFS(templates, "templates/shared/*.tmpl")
+	if err != nil {
+		t.Fatalf("parsing templates: %v", err)
+	}
+	var buf bytes.Buffer
+	if err := tmpl.ExecuteTemplate(&buf, "plan_modifier_list", f); err != nil {
+		t.Fatalf("rendering plan modifiers: %v", err)
+	}
+	return buf.String()
+}

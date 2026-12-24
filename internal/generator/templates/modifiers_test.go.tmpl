@@ -6,7 +6,9 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-go/tftypes"
 )
 
 var sgAttrTypes = map[string]attr.Type{"url": types.StringType, "name": types.StringType}
@@ -103,5 +105,37 @@ func TestSetElementsFromState_NullState(t *testing.T) {
 	SetElementsFromState{Keys: []string{"url"}}.PlanModifySet(context.Background(), req, resp)
 	if !resp.PlanValue.Equal(plan) {
 		t.Errorf("on create the plan must be left as proposed, got %v", resp.PlanValue)
+	}
+}
+
+// A whitespace-only change to a trimmed_by_api string is an in-place update; any
+// other change, or a change from a value to none, replaces the resource.
+func TestRequiresReplaceIfTrimmedDiffers(t *testing.T) {
+	exists := tftypes.NewValue(tftypes.String, "exists")
+	tests := []struct {
+		name        string
+		state, plan types.String
+		want        bool
+	}{
+		{"trailing newline added", types.StringValue("a: 1"), types.StringValue("a: 1\n"), false},
+		{"trailing newline removed", types.StringValue("a: 1\n"), types.StringValue("a: 1"), false},
+		{"real change", types.StringValue("a: 1\n"), types.StringValue("a: 2\n"), true},
+		{"inner whitespace change", types.StringValue("a: 1"), types.StringValue("a:  1"), true},
+		{"unchanged", types.StringValue("a: 1"), types.StringValue("a: 1"), false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := planmodifier.StringRequest{
+				State:      tfsdk.State{Raw: exists},
+				Plan:       tfsdk.Plan{Raw: exists},
+				StateValue: tt.state,
+				PlanValue:  tt.plan,
+			}
+			resp := &planmodifier.StringResponse{PlanValue: tt.plan}
+			RequiresReplaceIfTrimmedDiffers().PlanModifyString(context.Background(), req, resp)
+			if resp.RequiresReplace != tt.want {
+				t.Errorf("RequiresReplace = %v, want %v", resp.RequiresReplace, tt.want)
+			}
+		})
 	}
 }

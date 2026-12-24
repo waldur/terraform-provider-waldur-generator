@@ -12,7 +12,9 @@
 {{- end -}}
  
 {{- define "plan_modifier_list" -}}
-    {{- if .ForceNew }}
+    {{- if and .ForceNew .TrimmedByAPI }}
+    common.RequiresReplaceIfTrimmedDiffers(),
+    {{- else if .ForceNew }}
     {{ .TypeMeta.PlanModImport }}.RequiresReplace(),
     {{- end -}}
     {{- if .UseStateForUnknown }}
